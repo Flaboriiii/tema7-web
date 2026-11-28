@@ -1,18 +1,16 @@
 // src/pages/reservations/CalendarPage.jsx
 // HU-6 · 6.1 Calendario de ocupación · 6.2 Modal de reserva
 // Elige un equipo, navega por meses y marca un rango con dos clics.
-// Los días libres, prestados y reservados salen de reservationsService.
+// La ocupación de cada día la calcula el servidor con las unidades, los
+// préstamos, las solicitudes aprobadas y las reservas confirmadas.
 
-import { useState, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { StatusBadge } from '../../components/ui.jsx'
+import { StatusBadge, Spinner } from '../../components/ui.jsx'
 import ReservationModal from './ReservationModal.jsx'
-import { useAuth } from '../../context/AuthContext.jsx'
 import {
-  calendarioDe, listarEquiposReservables, unidadesLibresEnRango,
-  unidadesComprometidasHoy, diasDelRango
+  calendarioDe, listarEquiposReservables, validarReserva, diasDelRango
 } from '../../services/reservationsService.js'
-import { getAll } from '../../services/db.js'
 import { FECHA_CORTE } from '../../shared/constants.js'
 import { dateOnly } from '../../shared/format.js'
 
@@ -20,25 +18,54 @@ const DOW = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Setiembre', 'Octubre', 'Noviembre', 'Diciembre']
 
 export default function CalendarPage() {
-  const { user } = useAuth()
-  const equipos = useMemo(() => listarEquiposReservables(), [])
   // ?equipo=e5 (desde «Reservar» en el detalle del equipo, HU-3); si no, el osciloscopio
   const [params] = useSearchParams()
   const pedido = params.get('equipo')
-  const [equipoId, setEquipoId] = useState(
-    equipos.find((e) => e.id === pedido)?.id || equipos.find((e) => e.id === 'e1')?.id || equipos[0]?.id
-  )
+  const [equipos, setEquipos] = useState(null)
+  const [equipoId, setEquipoId] = useState('')
   const [anio, setAnio] = useState(Number(FECHA_CORTE.slice(0, 4)))
   const [mes, setMes] = useState(Number(FECHA_CORTE.slice(5, 7)))
+  const [cal, setCal] = useState(null)
+  const [error, setError] = useState('')
   // { desde, hasta, abierto }: abierto = ya se marcó el inicio y falta el fin
   const [sel, setSel] = useState(null)
+  const [libres, setLibres] = useState(null)
   const [reservar, setReservar] = useState(false)
-  const [, setTick] = useState(0)
+  // Sube después de reservar para volver a pedir la ocupación
+  const [tick, setTick] = useState(0)
+
+  useEffect(() => {
+    listarEquiposReservables()
+      .then((lista) => {
+        setEquipos(lista)
+        setEquipoId(lista.find((e) => e.id === pedido)?.id || lista.find((e) => e.id === 'e1')?.id || lista[0]?.id || '')
+      })
+      .catch((err) => { setEquipos([]); setError(err.message) })
+  }, [pedido])
+
+  useEffect(() => {
+    if (!equipoId) return
+    let vigente = true
+    calendarioDe(equipoId, anio, mes)
+      .then((c) => { if (vigente) setCal(c) })
+      .catch((err) => { if (vigente) setError(err.message) })
+    return () => { vigente = false }
+  }, [equipoId, anio, mes, tick])
+
+  // Unidades libres en todo el rango marcado (cuando ya tiene inicio y fin)
+  useEffect(() => {
+    setLibres(null)
+    if (!sel || sel.abierto || !equipoId) return
+    let vigente = true
+    validarReserva({ equipoId, desde: sel.desde, hasta: sel.hasta })
+      .then((v) => { if (vigente && v.ok) setLibres(v.libres) })
+      .catch(() => {})
+    return () => { vigente = false }
+  }, [sel, equipoId])
+
+  if (equipos === null) return <div className="page"><Spinner /></div>
 
   const equipo = equipos.find((e) => e.id === equipoId)
-  const total = getAll('unidades').filter((u) => u.equipoId === equipoId && u.estado !== 'baja').length
-  const celdas = calendarioDe(equipoId, anio, mes, sel)
-  const libres = sel ? unidadesLibresEnRango(equipoId, sel.desde, sel.hasta) : null
 
   function cambiarMes(delta) {
     const d = new Date(anio, mes - 1 + delta, 1)
@@ -58,16 +85,23 @@ export default function CalendarPage() {
     else setSel({ desde: c.fecha < sel.desde ? c.fecha : sel.desde, hasta: c.fecha < sel.desde ? sel.desde : c.fecha, abierto: false })
   }
 
+  // El rango elegido se pinta sobre la ocupación que envía el servidor
+  const celdas = (cal?.celdas || []).map((c) => (
+    !c.out && sel && c.fecha >= sel.desde && c.fecha <= sel.hasta
+      ? { ...c, tipo: 'selected', texto: 'selección' }
+      : c
+  ))
+
   const empiezaHoy = sel && sel.desde === FECHA_CORTE
   const futuro = sel && sel.desde > FECHA_CORTE
-  const comprometidas = unidadesComprometidasHoy(equipoId)
+  const comprometidas = cal?.comprometidas || []
 
   return (
     <div className="page">
       <div className="page-header">
         <div>
           <h1 className="page-title">Calendario de ocupación</h1>
-          <p className="page-subtitle">{equipo?.nombre} · {total} unidades</p>
+          <p className="page-subtitle">{equipo?.nombre} · {cal ? cal.total : '—'} unidades</p>
         </div>
         <label className="toolbar-select">
           <span>Equipo:</span>
@@ -76,6 +110,8 @@ export default function CalendarPage() {
           </select>
         </label>
       </div>
+
+      {error && <div className="alert alert-danger" role="alert">No pudimos cargar el calendario. {error}</div>}
 
       <div className="calendar-layout">
         <section className="card">
@@ -87,23 +123,25 @@ export default function CalendarPage() {
             </div>
           </div>
 
-          <div className="calendar">
-            {DOW.map((d) => <div key={d} className="calendar-dow">{d}</div>)}
-            {celdas.map((d, i) => (
-              <div
-                key={i}
-                role={d.seleccionable ? 'button' : undefined}
-                tabIndex={d.seleccionable ? 0 : undefined}
-                className={'calendar-day ' + (d.out ? 'out ' : d.tipo + ' ') + (d.hoy ? 'today' : '')}
-                style={d.out || !d.seleccionable ? { cursor: 'default' } : undefined}
-                onClick={() => clicDia(d)}
-                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && clicDia(d)}
-              >
-                <span className="num">{d.num}</span>
-                {!d.out && <span>{d.hoy && d.tipo !== 'selected' ? 'hoy · ' : ''}{d.texto}</span>}
-              </div>
-            ))}
-          </div>
+          {!cal ? <Spinner /> : (
+            <div className="calendar">
+              {DOW.map((d) => <div key={d} className="calendar-dow">{d}</div>)}
+              {celdas.map((d, i) => (
+                <div
+                  key={i}
+                  role={d.seleccionable ? 'button' : undefined}
+                  tabIndex={d.seleccionable ? 0 : undefined}
+                  className={'calendar-day ' + (d.out ? 'out ' : d.tipo + ' ') + (d.hoy ? 'today' : '')}
+                  style={d.out || !d.seleccionable ? { cursor: 'default' } : undefined}
+                  onClick={() => clicDia(d)}
+                  onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && clicDia(d)}
+                >
+                  <span className="num">{d.num}</span>
+                  {!d.out && <span>{d.hoy && d.tipo !== 'selected' ? 'hoy · ' : ''}{d.texto}</span>}
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="calendar-legend">
             <span><i className="legend-dot" style={{ background: '#F1F8F4' }} />Con unidades libres</span>
@@ -124,9 +162,9 @@ export default function CalendarPage() {
                 <p className="text-muted small">
                   {sel.abierto
                     ? 'Marca el día final del rango.'
-                    : diasDelRango(sel.desde, sel.hasta) + ' días · ' + (libres === 0
+                    : diasDelRango(sel.desde, sel.hasta) + ' días' + (libres === null ? '' : ' · ' + (libres === 0
                       ? 'sin unidades libres en el rango: pasarías a lista de espera'
-                      : libres + ' unidades libres en todo el rango')}
+                      : libres + ' unidades libres en todo el rango'))}
                 </p>
               </>
             ) : (
@@ -161,10 +199,9 @@ export default function CalendarPage() {
         </aside>
       </div>
 
-      {reservar && sel && (
+      {reservar && sel && equipo && (
         <ReservationModal
           equipo={equipo}
-          usuarioId={user?.id}
           desde={sel.desde}
           hasta={sel.hasta}
           onClose={() => setReservar(false)}

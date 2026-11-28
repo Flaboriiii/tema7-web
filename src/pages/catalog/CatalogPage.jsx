@@ -17,15 +17,26 @@ export default function CatalogPage({ base = '/student' }) {
     ? '/public/equipos/'
     : '/student/equipos/'
 
-  // Datos actuales del inventario de HU2
-  const [equipos, setEquipos] = useState(getCatalogoActual)
-  const [conteoCategorias, setConteoCategorias] =
-    useState(getCategoriasActuales)
+  // Datos actuales del inventario de HU2 (API del catálogo)
+  const [equipos, setEquipos] = useState([])
+  const [conteoCategorias, setConteoCategorias] = useState([])
+  const [cargando, setCargando] = useState(true)
+  const [errorCarga, setErrorCarga] = useState('')
 
-  // Cargar nuevamente los datos al abrir el catálogo
+  // Actualizar datos desde HU2
+  const actualizarInventario = () =>
+    Promise.all([getCatalogoActual(), getCategoriasActuales()])
+      .then(([lista, conteo]) => {
+        setEquipos(lista)
+        setConteoCategorias(conteo)
+        setErrorCarga('')
+      })
+      .catch((err) => setErrorCarga(err.message))
+      .finally(() => setCargando(false))
+
+  // Cargar los datos al abrir el catálogo
   useEffect(() => {
-    setEquipos(getCatalogoActual())
-    setConteoCategorias(getCategoriasActuales())
+    actualizarInventario()
   }, [])
 
   // Filtros seleccionados
@@ -46,12 +57,6 @@ export default function CatalogPage({ base = '/student' }) {
   const [pagina, setPagina] = useState(1)
 
   const pageSize = 8
-
-  // Actualizar datos desde HU2
-  const actualizarInventario = () => {
-    setEquipos(getCatalogoActual())
-    setConteoCategorias(getCategoriasActuales())
-  }
 
   // Normalizar texto para búsquedas
   const normalizar = (texto) =>
@@ -346,10 +351,18 @@ export default function CatalogPage({ base = '/student' }) {
             onClear={limpiarFiltros}
           />
 
+          {errorCarga && (
+            <div className="alert alert-danger" role="alert">
+              No pudimos cargar el catálogo. {errorCarga}
+            </div>
+          )}
+
           {/* TARJETAS */}
           <div className="catalog-grid">
 
-            {equiposPagina.length > 0 ? (
+            {cargando ? (
+              <div className="empty-state"><p>Cargando equipos…</p></div>
+            ) : equiposPagina.length > 0 ? (
               equiposPagina.map((equipo) => (
                 <EquipmentCard
                   key={equipo.id}

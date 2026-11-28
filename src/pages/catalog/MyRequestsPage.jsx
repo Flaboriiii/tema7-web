@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   RequestBadge,
@@ -8,26 +8,23 @@ import {
   EmptyState
 } from '../../components/ui.jsx'
 
-import { useAuth } from '../../context/AuthContext.jsx'
-import { getAll, saveAll } from '../../services/db.js'
+import { misSolicitudes, retirarSolicitud } from '../../services/requestService.js'
 
 export default function MyRequestsPage() {
 
-  const { user } = useAuth()
   const location = useLocation()
 
-  // Obtiene solo las solicitudes del estudiante actual
-  const cargarSolicitudes = () => {
-    if (!user?.id) return []
+  // Solicitudes del estudiante de la sesión (API); null = cargando
+  const [solicitudes, setSolicitudes] = useState(null)
 
-    return getAll('solicitudes').filter(
-      (s) => s.estudianteId === user.id
-    )
-  }
-
-  const [solicitudes, setSolicitudes] = useState(
-    cargarSolicitudes
-  )
+  useEffect(() => {
+    misSolicitudes()
+      .then(setSolicitudes)
+      .catch((err) => {
+        setSolicitudes([])
+        setError(err.message)
+      })
+  }, [])
 
   const [filtroEstado, setFiltroEstado] = useState('')
   const [aRetirar, setARetirar] = useState(null)
@@ -38,19 +35,8 @@ export default function MyRequestsPage() {
   )
   const [error, setError] = useState('')
 
-  // Equipos registrados en la base local
-  const equipos = getAll('equipos')
-  const unidades = getAll('unidades')
-
-  // Devuelve el nombre del equipo
-  const nombreEquipo = (s) => {
-    const equipo = equipos.find(
-      (e) => e.id === s.equipoId
-    )
-
-    return equipo?.nombre || s.equipo ||
-      'Equipo no encontrado'
-  }
+  // Nombre del equipo (lo trae el servidor con cada solicitud)
+  const nombreEquipo = (s) => s.equipo || 'Equipo no encontrado'
 
   // Convierte YYYY-MM-DD a DD/MM/YYYY
   const formatearFecha = (fecha) => {
@@ -76,15 +62,11 @@ export default function MyRequestsPage() {
     return s.fechas || '—'
   }
 
-  // Obtiene el código de la unidad asignada
-  const codigoUnidad = (s) => {
-    if (s.unidad) return s.unidad
+  // Código de la unidad asignada al aprobar
+  const codigoUnidad = (s) => s.unidad || null
 
-    const unidad = unidades.find(
-      (u) => u.id === s.unidadId
-    )
-
-    return unidad?.codigo || null
+  if (solicitudes === null) {
+    return <div className="page"><p className="text-muted">Cargando tus solicitudes…</p></div>
   }
 
   // Contadores para el encabezado
@@ -107,54 +89,20 @@ export default function MyRequestsPage() {
       s.estado === filtroEstado
   )
 
-  // Retira una solicitud pendiente
-  function retirarSolicitud() {
+  // Retira una solicitud pendiente (el servidor comprueba que sea propia y
+  // que siga «enviada»; queda en el historial como «retirada»)
+  async function retirar() {
     if (!aRetirar) return
 
     setError('')
     setMensaje('')
 
     try {
-      // Lee otra vez para comprobar el estado actualizado
-      const todas = getAll('solicitudes')
+      const actualizada = await retirarSolicitud(aRetirar.codigo)
 
-      const actual = todas.find(
-        (s) => s.id === aRetirar.id
-      )
-
-      if (
-        !actual ||
-        actual.estudianteId !== user?.id
-      ) {
-        throw new Error(
-          'No se encontró la solicitud de tu cuenta.'
-        )
-      }
-
-      if (actual.estado !== 'enviada') {
-        throw new Error(
-          'No puedes retirar una solicitud que ya fue resuelta.'
-        )
-      }
-
-      // Cambia su estado y conserva el historial
-      const actualizadas = todas.map((s) =>
-        s.id === actual.id
-          ? {
-              ...s,
-              estado: 'retirada',
-              fechaRetiro: new Date().toISOString()
-            }
-          : s
-      )
-
-      saveAll('solicitudes', actualizadas)
-
-      setSolicitudes(
-        actualizadas.filter(
-          (s) => s.estudianteId === user.id
-        )
-      )
+      setSolicitudes((actuales) => actuales.map((s) =>
+        s.codigo === actualizada.codigo ? { ...s, ...actualizada } : s
+      ))
 
       setMensaje('Solicitud retirada correctamente.')
       setARetirar(null)
@@ -370,7 +318,7 @@ export default function MyRequestsPage() {
             '»?'
           }
           confirmLabel="Retirar solicitud"
-          onConfirm={retirarSolicitud}
+          onConfirm={retirar}
           onCancel={() => setARetirar(null)}
         />
       )}

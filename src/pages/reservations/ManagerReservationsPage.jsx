@@ -3,13 +3,24 @@
 // No tiene mockup propio: sigue el patrón de tabla del panel del encargado.
 // Solo lectura: la reserva la convierte en solicitud el propio estudiante.
 
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { RequestBadge } from '../../components/ui.jsx'
+import { RequestBadge, Spinner, EmptyState } from '../../components/ui.jsx'
 import { listarReservasAlmacen } from '../../services/reservationsService.js'
 
 export default function ManagerReservationsPage() {
-  // Se lee en cada render para ver las reservas nuevas y las canceladas
-  const RESERVAS_ALMACEN = listarReservasAlmacen()
+  // Se piden al abrir la vista para ver las reservas nuevas y las canceladas
+  const [RESERVAS_ALMACEN, setReservas] = useState(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    listarReservasAlmacen()
+      .then(setReservas)
+      .catch((e) => { setReservas([]); setError(e.message) })
+  }, [])
+
+  if (RESERVAS_ALMACEN === null) return <div className="page"><Spinner /></div>
+
   return (
     <div className="page">
       <div className="page-header">
@@ -24,7 +35,12 @@ export default function ManagerReservationsPage() {
         <Link to="/manager/lista-espera" className="btn btn-secondary">Ver lista de espera</Link>
       </div>
 
+      {error && <div className="alert alert-danger" role="alert">No pudimos cargar las reservas. {error}</div>}
+
       <div className="card card-flush">
+        {RESERVAS_ALMACEN.length === 0 && !error && (
+          <EmptyState title="No hay reservas vigentes" text="Las reservas de los estudiantes aparecerán aquí." />
+        )}
         <div className="table-wrap">
           <table className="table">
             <thead>

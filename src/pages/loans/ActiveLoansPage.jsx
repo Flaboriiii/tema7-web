@@ -1,16 +1,14 @@
 // src/pages/loans/ActiveLoansPage.jsx
 // HU-4 · 4.6 Préstamos vigentes (y vista «Vencidos» del menú lateral)
-// Solo diseño y navegación: «Renovar» abre el modal de HU-5 (5.3) sin renovar.
+// «Renovar» abre el modal de HU-5 (5.3); «Registrar devolución» lleva a 5.1.
 
-// src/pages/loans/ActiveLoansPage.jsx
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
-import { DueIndicator } from '../../components/ui.jsx'
+import { DueIndicator, Spinner } from '../../components/ui.jsx'
+import { useToast } from '../../context/ToastContext.jsx'
 import { RenewalModal } from '../returns/RenewalModal.jsx'
 import { listarPrestamosVigentes } from '../../services/loansService.js'
-
-// Préstamos vigentes del seed (HU-4)
-const PRESTAMOS = listarPrestamosVigentes()
+import { dateOnly } from '../../shared/format.js'
 
 function LoanTable({ rows, lastHeader, onRenew, variant = '' }) {
   return (
@@ -59,11 +57,35 @@ function LoanTable({ rows, lastHeader, onRenew, variant = '' }) {
 }
 
 export default function ActiveLoansPage({ soloVencidos = false }) {
+  const toast = useToast()
   const [renovar, setRenovar] = useState(null)
+  const [prestamos, setPrestamos] = useState(null)
+  const [error, setError] = useState('')
+  const [busqueda, setBusqueda] = useState('')
+
+  const cargar = useCallback(() =>
+    listarPrestamosVigentes()
+      .then((lista) => { setPrestamos(lista); setError('') })
+      .catch((err) => { setPrestamos([]); setError(err.message) }), [])
+
+  useEffect(() => { cargar() }, [cargar])
+
+  if (prestamos === null) return <div className="page"><Spinner /></div>
+
+  // Búsqueda por código de préstamo, unidad o estudiante
+  const term = busqueda.trim().toUpperCase()
+  const PRESTAMOS = prestamos.filter((p) =>
+    !term || [p.codigo, p.unidad, p.estudiante].some((v) => String(v).toUpperCase().includes(term)))
 
   const vencidos = PRESTAMOS.filter((p) => p.dias < 0)
   const hoy = PRESTAMOS.filter((p) => p.dias === 0)
   const enCurso = PRESTAMOS.filter((p) => p.dias > 0)
+
+  function renovado(r) {
+    setRenovar(null)
+    toast.success('Préstamo ' + r.codigo + ' renovado hasta el ' + dateOnly(r.vence) + '.')
+    cargar()
+  }
 
   return (
     <div className="page">
@@ -78,9 +100,16 @@ export default function ActiveLoansPage({ soloVencidos = false }) {
         </div>
         <div className="toolbar-search" style={{ marginLeft: 'auto' }}>
           <span aria-hidden="true">⌕</span>
-          <input type="search" placeholder="Buscar por código de préstamo: PRE-2026-0318" />
+          <input
+            type="search"
+            placeholder="Buscar por código de préstamo: PRE-2026-0318"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+          />
         </div>
       </div>
+
+      {error && <div className="alert alert-danger" role="alert">No pudimos cargar los préstamos. {error}</div>}
 
       <section className="loan-section">
         <h2 className="loan-section-title danger">VENCIDOS · {vencidos.length}</h2>
@@ -101,7 +130,7 @@ export default function ActiveLoansPage({ soloVencidos = false }) {
         </>
       )}
 
-      {renovar && <RenewalModal prestamo={renovar} onClose={() => setRenovar(null)} />}
+      {renovar && <RenewalModal prestamo={renovar} onClose={() => setRenovar(null)} onDone={renovado} />}
     </div>
   )
 }

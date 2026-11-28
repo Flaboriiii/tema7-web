@@ -1,29 +1,44 @@
 # Tema 7 — Préstamo de equipos de laboratorio
 
-## Avance: HU-1, HU-2 y HU-7 completas · HU-3 a HU-6 con vistas y navegación — Entrega 1
+## Entrega 2: HU-1 a HU-7 con servicios web y base de datos
 
-En esta entrega los datos viven en el front: `src/data/seed.json` se copia a
-`localStorage` la primera vez. Para volver a los datos iniciales, en la consola
-del navegador: `localStorage.removeItem('almacen.db.v6')`.
+Los datos viven en PostgreSQL (Supabase). Los datos de prueba están en
+`src/data/seed.json` (el archivo JSON de datos semilla que pide el Tema 7) y se
+cargan en la base con las migraciones `db/migrations/*_fill_*.sql` (catálogos,
+usuarios, inventario, préstamos, reservas y bloqueos), como en la plantilla del
+curso. Si se cambia el seed, los fills se regeneran con `npm run db:seed-sql`.
 
 **Sesión.** El inicio de sesión lo valida el servidor (`POST /login`) contra la
-lista de cuentas de `website/repositories.js`, a la que también se agregan las
-cuentas registradas desde la app (`POST /api/v1/usuarios`, en memoria mientras
-el servidor esté encendido).
-Cada página recibe el usuario de la sesión en `window.USER` (sin contraseña) y
-`/student/*` y `/manager/*` están protegidas con `soloStudent` y `soloManager`.
+tabla `usuarios` (contraseñas cifradas). Cada página recibe el usuario de la
+sesión en `window.USER` (sin contraseña); las vistas `/student/*` y
+`/manager/*` están protegidas con `soloStudent` y `soloManager`, y las APIs con
+`apiEstudiante` y `apiEncargado`.
 
 ### Cómo ejecutar
 
     npm install
+    cp .env.example .env  # y completar con los datos de Supabase (docs/supabase.md)
+    npm run db:up         # solo la primera vez: crea las tablas y carga los datos de prueba
     npm run build
     node server.js        # http://localhost:3000  (redirige a /public)
 
+### Base de datos y APIs (Entrega 2)
+
+Esquema relacional de 19 tablas en PostgreSQL (Supabase), con migraciones de
+dbmate en `db/migrations` y modelos de Sequelize en `admin/models`. Las siete
+historias usan la API REST (`admin/apis` → `admin/services` →
+`admin/repositories`); el front ya no guarda datos en `localStorage`.
+**Hace falta el archivo `.env`** con los datos de Supabase.
+Paso a paso, lista de APIs y diagrama (ERDPlus / PlantUML): **`docs/supabase.md`**.
+
+    npm run db:up         # aplica las migraciones (tablas y fills) en la base de .env
+    npm run db:status     # migraciones aplicadas
+
 ### Usuarios de prueba (contraseña `123`)
 
-Son los usuarios de `src/data/seed.json`: `website/repositories.js` los lee de
-ahí al arrancar el servidor (si se cambian, hay que reiniciarlo). Las cuentas
-creadas con "Crear cuenta" se agregan en memoria. Todos los correos terminan en
+Son los usuarios de `src/data/seed.json`, cargados con
+`db/migrations/20261128120200_fill_usuarios.sql` (contraseñas cifradas). Las cuentas creadas con "Crear cuenta" se guardan en la tabla
+`usuarios`. Todos los correos terminan en
 `@aloe.ulima.edu.pe`. Al 5.º intento fallido el ingreso se bloquea 15 minutos.
 
 | Correo | Rol | Nombre | Caso |
@@ -66,29 +81,27 @@ creadas con "Crear cuenta" se agregan en memoria. Todos los correos terminan en
 | /student/calendario · /student/reservas · /manager/reservas · /manager/lista-espera | Reserva anticipada (6.1–6.4) |
 | /manager/tablero · /manager/ranking · /manager/usuarios | Métricas y usuarios (7.1–7.3) |
 
-**HU-7 (métricas y usuarios)** calcula todo desde el seed con
-`services/metricsService.js` y `services/usersService.js`, a través de
-`context/MetricsContext.jsx`: tablero y ranking acotables por rango de fechas
+**HU-7 (métricas y usuarios)**: tablero y ranking acotables por rango de fechas
 (y por categoría en el ranking), exportación a CSV, listado de estudiantes con
-filtros, búsqueda y paginación, y bloqueo / desbloqueo con motivo. En esta
-entrega el bloqueo **no se guarda**: se valida y la interfaz lo muestra (tabla,
-ficha `/manager/usuarios/:id` y mensaje), pero vive en memoria y al recargar
-se vuelve a los datos del seed. Se guardará en la Entrega 2.
+filtros, búsqueda y paginación, y bloqueo / desbloqueo con motivo, que se
+guarda en la tabla `bloqueos` (`admin/services/metricas_services.js` y
+`usuarios_services.js`).
 Para probar el bloqueo: Daniela Cornejo (con deuda, sin préstamos en curso) se
 puede bloquear; Camila Quispe muestra el error de préstamo sin devolver.
 
-**HU-6 (reserva anticipada)** ya funciona de punta a punta con `services/reservationsService.js`: calendario por equipo con selección de rango, reserva con validación de solapamiento y lista de espera, «Mis reservas» con filtro y cancelación, asignación FIFO del encargado y conversión de la reserva en solicitud de préstamo (desde 3 días antes del inicio).
-
-**Todos los datos están en `src/data/seed.json`** (ya no hay `demoData.js`).
-Cada historia los lee con su servicio de `src/services/`: `catalogService` y
+Cada historia tiene su servicio en el front (`src/services/`) que llama a su API:
+`authService` (HU-1), `inventoryService` (HU-2), `catalogService` y
 `requestService` (HU-3), `loansService` (HU-4), `returnsService` (HU-5),
-`reservationsService` (HU-6). Las vistas de HU-4 a HU-6 todavía solo muestran
-los datos: aprobar, entregar, devolver o reservar aún no los modifica.
+`reservationsService` (HU-6), `metricsService` y `usersService` (HU-7).
 
-### Capas del front
+### Capas
 
     src/data/seed.json        datos semilla (contrato en docs/contrato-datos.md)
-    src/services/             acceso a datos (en la Entrega 2 se cambian por fetch a la API)
+    scripts/                  generar_seed_sql.js: seed.json -> fill_*.sql
+    db/migrations/            esquema (create_schema) y datos de prueba (fill_*)
+    admin/                    rutas, APIs, servicios, repositorios y modelos (áreas privadas)
+    website/                  público: login, registro y sesión
+    src/services/             llamadas a la API (src/services/api.js)
     src/context/              estado global con Context: Auth, Inventory, Toast
     src/components/           componentes comunes: layouts, badges, modal, paginación, RequireRole
     src/pages/                vistas (no acceden a datos directamente, usan los contextos)

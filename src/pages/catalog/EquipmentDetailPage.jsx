@@ -1,11 +1,11 @@
 
+import { useState, useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { StatusBadge } from '../../components/ui.jsx'
+import { StatusBadge, Spinner } from '../../components/ui.jsx'
 import { NotFoundContent } from '../errors/NotFoundPage.jsx'
 import { condicionesTexto, dateOnly } from '../../shared/format.js'
-import { getDetalle, proximaLiberacion } from '../../services/catalogService.js'
+import { getDetalle } from '../../services/catalogService.js'
 import { restriccionDe } from '../../services/requestService.js'
-import { useAuth } from '../../context/AuthContext.jsx'
 import { FECHA_CORTE } from '../../shared/constants.js'
 
 export default function EquipmentDetailPage() {
@@ -13,11 +13,24 @@ export default function EquipmentDetailPage() {
   // Obtiene el ID del equipo desde la URL
   const { id } = useParams()
 
-  // Estudiante en sesión (HU-1)
-  const { user } = useAuth()
+  // Equipo (undefined = cargando, null = no existe) y restricción de la cuenta
+  const [e, setE] = useState(undefined)
+  const [restriccion, setRestriccion] = useState(null)
 
-  // Busca la información del equipo
-  const e = getDetalle(id)
+  useEffect(() => {
+    let vigente = true
+    setE(undefined)
+    Promise.all([getDetalle(id), restriccionDe()])
+      .then(([detalle, r]) => {
+        if (!vigente) return
+        setE(detalle)
+        setRestriccion(r)
+      })
+      .catch(() => { if (vigente) setE(null) })
+    return () => { vigente = false }
+  }, [id])
+
+  if (e === undefined) return <div className="page"><Spinner /></div>
 
   // Si el equipo no existe, muestra error 404
   if (!e) return <NotFoundContent />
@@ -35,8 +48,7 @@ export default function EquipmentDetailPage() {
   // Variantes del panel (mockup 3.2):
   //  · con deuda o cuenta bloqueada: no puede solicitar, se ofrece «Ver mi deuda»
   //  · sin unidades libres: solicitar deshabilitado y acción «Reservar»
-  const restriccion = restriccionDe(user?.id)
-  const liberacion = libres === 0 ? proximaLiberacion(e.id) : null
+  const liberacion = libres === 0 ? e.proximaLiberacion : null
   const puedeSolicitar = libres > 0 && !restriccion
 
   return (

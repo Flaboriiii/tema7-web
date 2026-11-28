@@ -3,11 +3,10 @@
 // Filtro por estado, cancelación con confirmación y conversión de la reserva
 // en solicitud de préstamo cuando se acerca la fecha.
 
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
-import { RequestBadge, ConfirmDialog, EmptyState } from '../../components/ui.jsx'
+import { RequestBadge, ConfirmDialog, EmptyState, Spinner } from '../../components/ui.jsx'
 import { misReservas, cancelarReserva, convertirEnSolicitud } from '../../services/reservationsService.js'
-import { useAuth } from '../../context/AuthContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { DIAS_PARA_CONVERTIR } from '../../shared/constants.js'
 
@@ -20,36 +19,43 @@ const FILTROS = [
 ]
 
 export default function MyReservationsPage() {
-  const { user } = useAuth()
   const toast = useToast()
   const [estado, setEstado] = useState('')
   const [aCancelar, setACancelar] = useState(null)
-  const [, setTick] = useState(0)
+  const [todas, setTodas] = useState(null)
 
-  const todas = misReservas(user?.id)
-  const visibles = misReservas(user?.id, estado)
+  const cargar = useCallback(() =>
+    misReservas()
+      .then(setTodas)
+      .catch((e) => { setTodas([]); toast.error(e.message) }), [toast])
+
+  useEffect(() => { cargar() }, [cargar])
+
+  if (todas === null) return <div className="page"><Spinner /></div>
+
+  const visibles = todas.filter((r) => !estado || r.estado === estado)
   const activas = todas.filter((r) => r.estado === 'confirmada').length
   const enEspera = todas.filter((r) => r.estado === 'en_espera').length
 
-  function cancelar() {
+  async function cancelar() {
     try {
-      cancelarReserva(aCancelar.id, user.id)
+      await cancelarReserva(aCancelar.id)
       toast.success('Reserva cancelada: ' + aCancelar.equipo + ', ' + aCancelar.rango + '.')
     } catch (e) {
       toast.error(e.message || 'No se pudo cancelar la reserva.')
     }
     setACancelar(null)
-    setTick((t) => t + 1)
+    cargar()
   }
 
-  function convertir(r) {
+  async function convertir(r) {
     try {
-      const s = convertirEnSolicitud(r.id, user.id)
+      const s = await convertirEnSolicitud(r.id)
       toast.success('Solicitud ' + s.codigo + ' enviada al encargado. La verás en «Mis solicitudes».')
     } catch (e) {
       toast.error(e.message || 'No se pudo convertir la reserva.')
     }
-    setTick((t) => t + 1)
+    cargar()
   }
 
   return (

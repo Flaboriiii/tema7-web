@@ -1,20 +1,26 @@
 // src/pages/loans/DeliveryReceiptPage.jsx
 // HU-4 · 4.5 Constancia de entrega (consultable por el encargado y el estudiante)
-// Solo diseño: «Descargar PDF» aún no hace nada; «Imprimir» usa la impresión del navegador.
+// El servidor solo entrega al estudiante las constancias de sus préstamos.
+// «Imprimir» usa la impresión del navegador (también sirve para guardarla en PDF).
 
+import { useState, useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { EmptyState } from '../../components/ui.jsx'
-import { useAuth } from '../../context/AuthContext.jsx'
+import { EmptyState, Spinner } from '../../components/ui.jsx'
 import { constanciaDe } from '../../services/loansService.js'
 
 // volver = ruta de regreso según quién la consulta.
-// soloPropias = el estudiante solo puede ver las constancias de sus préstamos.
-export default function DeliveryReceiptPage({ volver = '/manager/prestamos', volverLabel = 'Préstamos vigentes', soloPropias = false }) {
+export default function DeliveryReceiptPage({ volver = '/manager/prestamos', volverLabel = 'Préstamos vigentes' }) {
   const { codigo } = useParams()
-  const { user } = useAuth()
-  const c = constanciaDe(codigo)
+  // undefined = cargando, null = no existe o no es suya
+  const [c, setC] = useState(undefined)
 
-  if (!c || (soloPropias && c.usuarioId !== user?.id)) {
+  useEffect(() => {
+    constanciaDe(codigo).then(setC).catch(() => setC(null))
+  }, [codigo])
+
+  if (c === undefined) return <div className="page"><Spinner /></div>
+
+  if (!c) {
     return (
       <div className="page receipt">
         <h1 className="page-title">Constancia de entrega</h1>
@@ -37,8 +43,7 @@ export default function DeliveryReceiptPage({ volver = '/manager/prestamos', vol
           <h1 className="page-title">Constancia de entrega</h1>
         </div>
         <div className="page-header-actions">
-          <button type="button" className="btn btn-secondary">Descargar PDF</button>
-          <button type="button" className="btn btn-primary" onClick={() => window.print()}>Imprimir</button>
+          <button type="button" className="btn btn-primary" onClick={() => window.print()}>Imprimir o guardar en PDF</button>
         </div>
       </div>
 
@@ -55,6 +60,10 @@ export default function DeliveryReceiptPage({ volver = '/manager/prestamos', vol
           <div><span className="section-label">EQUIPO Y UNIDAD</span><p>{c.equipo}</p><p className="mono">{c.unidad}</p></div>
           <div><span className="section-label">FECHAS</span><p className="mono">Entrega: {c.entrega}</p><p className="mono">Devolución: {c.devolucion}</p></div>
         </div>
+
+        {c.observaciones && (
+          <p><span className="section-label">ESTADO INICIAL</span><br />{c.observaciones}</p>
+        )}
 
         <span className="section-label">ACCESORIOS ENTREGADOS</span>
         <table className="table" style={{ marginBottom: 20 }}>

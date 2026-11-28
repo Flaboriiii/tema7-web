@@ -2,20 +2,16 @@
 // Cabeceras, navegación y pie de página de los tres tipos de vista:
 // pública (visitante), estudiante y panel del encargado.
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SmartLink from './SmartLink.jsx'
 import { useInventoryOptional } from '../context/InventoryContext.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { shortName, dateTime } from '../shared/format.js'
 import UserMenu from './UserMenu.jsx'
-import { listarBandeja, listarPrestamosVigentes } from '../services/loansService.js'
-import { listarReservasAlmacen, listarListaEspera } from '../services/reservationsService.js'
+import { contadoresPanel } from '../services/loansService.js'
+import { DATOS_ACTUALIZADOS } from '../services/api.js'
 import { useMetricsOptional } from '../context/MetricsContext.jsx'
-
-// Datos del seed para los contadores del menú del encargado
-const BANDEJA = listarBandeja()
-const PRESTAMOS = listarPrestamosVigentes()
 
 
 function Brand({ href = '/public' }) {
@@ -277,12 +273,9 @@ export function RoleLayout({ children }) {
 
 // Contadores del menú. «tone» pinta el contador como etiqueta de color:
 // info (azul) = hay solicitudes por atender · danger (rojo) = hay vencidos.
-// Los datos salen del seed a través de los servicios de cada historia.
-const SOLICITUDES_PENDIENTES =
-  BANDEJA.filter((s) => s.estado === 'enviada').length
-
-const PRESTAMOS_VENCIDOS =
-  PRESTAMOS.filter((p) => p.dias < 0).length
+// count(inventario, métricas, contadores del panel): los del panel los
+// calcula el servidor (GET /api/v1/panel/contadores).
+const contador = (clave) => (inv, met, panel) => (panel ? panel[clave] : '—')
 
 const SIDEBAR = [
 
@@ -297,20 +290,20 @@ const SIDEBAR = [
   {
     href: '/manager/solicitudes',
     label: 'Solicitudes',
-    count: () => SOLICITUDES_PENDIENTES,
+    count: contador('solicitudesPendientes'),
     tone: 'info'
   },
 
   {
     href: '/manager/prestamos',
     label: 'Préstamos vigentes',
-    count: () => PRESTAMOS.length
+    count: contador('prestamos')
   },
 
   {
     href: '/manager/vencidos',
     label: 'Vencidos',
-    count: () => PRESTAMOS_VENCIDOS,
+    count: contador('vencidos'),
     tone: 'danger'
   },
 
@@ -325,14 +318,13 @@ const SIDEBAR = [
   {
     href: '/manager/reservas',
     label: 'Reservas',
-    count: () => listarReservasAlmacen().length
+    count: contador('reservas')
   },
 
   {
     href: '/manager/lista-espera',
     label: 'Lista de espera',
-    count: () =>
-      listarListaEspera().reduce((n, g) => n + g.cola.length, 0)
+    count: contador('enEspera')
   },
 
   {
@@ -360,7 +352,26 @@ export function ManagerLayout({ children }) {
 
   const navigate = useNavigate()
 
+  const { pathname } = useLocation()
+
   const [codigo, setCodigo] = useState('')
+
+  // Contadores del menú: se vuelven a pedir al cambiar de página y después de
+  // cada aprobación, entrega o devolución (evento DATOS_ACTUALIZADOS de api.js)
+  const [panel, setPanel] = useState(null)
+
+  useEffect(() => {
+    let vigente = true
+    const cargar = () => contadoresPanel()
+      .then((c) => { if (vigente) setPanel(c) })
+      .catch(() => { if (vigente) setPanel(null) })
+    cargar()
+    window.addEventListener(DATOS_ACTUALIZADOS, cargar)
+    return () => {
+      vigente = false
+      window.removeEventListener(DATOS_ACTUALIZADOS, cargar)
+    }
+  }, [pathname])
 
 
   function buscar(e) {
@@ -449,7 +460,7 @@ export function ManagerLayout({ children }) {
             >
               Solicitudes pendientes
               <span className="header-pending-count">
-                {SOLICITUDES_PENDIENTES}
+                {panel ? panel.solicitudesPendientes : '—'}
               </span>
             </SmartLink>
 
@@ -513,7 +524,7 @@ export function ManagerLayout({ children }) {
                         : 'sidebar-counter'
                     }
                   >
-                    {item.count(inventory, metrics)}
+                    {item.count(inventory, metrics, panel)}
                   </span>
 
                 )}

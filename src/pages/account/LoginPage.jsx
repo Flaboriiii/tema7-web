@@ -17,6 +17,8 @@ function LoginPage() {
 
   const [correo, setCorreo] = useState('')
   const [password, setPassword] = useState('')
+  // Recordarme: la sesión dura 30 días; si no, termina al cerrar el navegador
+  const [recordar, setRecordar] = useState(false)
   const [loading, setLoading] = useState(false)
 
   // { tipo: 'credenciales' | 'intentos' | 'campos' | 'servidor', texto }
@@ -36,7 +38,7 @@ function LoginPage() {
     setError(null)
     setLoading(true)
     try {
-      const { redirect, aviso } = await login(correo, password, searchParams.get('next') || '')
+      const { redirect, aviso } = await login(correo, password, searchParams.get('next') || '', recordar)
       if (aviso?.tipo === 'bloqueada') {
         setBloqueada({ ...aviso, redirect })
         setLoading(false)
@@ -202,6 +204,8 @@ function LoginPage() {
             <input
               name="remember"
               type="checkbox"
+              checked={recordar}
+              onChange={(e) => setRecordar(e.target.checked)}
               disabled={loading}
             />
 

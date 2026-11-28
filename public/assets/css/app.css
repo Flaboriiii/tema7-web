@@ -773,7 +773,8 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 /* ---------- Panel del encargado: ancho completo ---------- */
 
 .manager-header-inner { max-width: none; }
-.manager-search { flex: 0 0 590px; max-width: 590px; height: 44px; }
+/* 590px como en el mockup, pero se encoge en pantallas más angostas */
+.manager-search { flex: 0 1 590px; min-width: 220px; max-width: 590px; height: 44px; }
 .manager-search input { font-size: 15px; }
 .panel-label { font-size: 12px; padding: 8px 12px; border-color: #E0B431; color: var(--warning); }
 

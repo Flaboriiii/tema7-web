@@ -1,29 +1,38 @@
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Field } from '../../components/ui.jsx'
+import { Field, Spinner } from '../../components/ui.jsx'
 import { NotFoundContent } from '../errors/NotFoundPage.jsx'
 import { money, plural, dateOnly } from '../../shared/format.js'
-import { useAuth } from '../../context/AuthContext.jsx'
 import { crearSolicitud, calcularDias, restriccionDe } from '../../services/requestService.js'
 import { getCursos, getDetalle } from '../../services/catalogService.js'
-
-// Cursos del seed (HU-3)
-const CURSOS = getCursos()
+import { FECHA_CORTE } from '../../shared/constants.js'
 
 export default function RequestFormPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { user } = useAuth()
-  const e = getDetalle(id)
 
-  const hoy = () => {
-    const fecha = new Date()
-    const year = fecha.getFullYear()
-    const month = String(fecha.getMonth() + 1).padStart(2, '0')
-    const day = String(fecha.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-  }
+  // Equipo (undefined = cargando, null = no existe), cursos y restricción de la cuenta
+  const [e, setE] = useState(undefined)
+  const [cursos, setCursos] = useState([])
+  // Con deuda o cuenta bloqueada no se puede solicitar (lo vuelve a validar el servidor)
+  const [restriccion, setRestriccion] = useState(null)
+
+  useEffect(() => {
+    let vigente = true
+    Promise.all([getDetalle(id), getCursos(), restriccionDe()])
+      .then(([detalle, lista, r]) => {
+        if (!vigente) return
+        setE(detalle)
+        setCursos(lista)
+        setRestriccion(r)
+      })
+      .catch(() => { if (vigente) setE(null) })
+    return () => { vigente = false }
+  }, [id])
+
+  // "Hoy" del proyecto (FECHA_CORTE), el mismo que usa el servidor
+  const hoy = () => FECHA_CORTE
 
   const [fechaInicio, setFechaInicio] = useState(hoy)
   const [fechaFin, setFechaFin] = useState('')
@@ -33,12 +42,10 @@ export default function RequestFormPage() {
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState(false)
 
+  if (e === undefined) return <div className="page"><Spinner /></div>
   if (!e) return <NotFoundContent />
 
   const c = e.condiciones
-
-  // Con deuda o cuenta bloqueada no se puede solicitar (mismas reglas que crearSolicitud)
-  const restriccion = restriccionDe(user?.id)
 
   // Última fecha de devolución permitida por la duración máxima
   const sumarDias = (iso, n) => {
@@ -65,14 +72,13 @@ export default function RequestFormPage() {
 
   const hoyTexto = hoy()
 
-  function enviar(ev) {
+  async function enviar(ev) {
     ev.preventDefault()
     setError('')
     setEnviando(true)
 
     try {
-      crearSolicitud({
-        estudianteId: user?.id,
+      await crearSolicitud({
         equipoId: e.id,
         fechaInicio,
         fechaFin,
@@ -188,7 +194,7 @@ export default function RequestFormPage() {
             >
               <option value="">Selecciona un curso</option>
 
-              {CURSOS.map((item) => (
+              {cursos.map((item) => (
                 <option key={item} value={item}>
                   {item}
                 </option>

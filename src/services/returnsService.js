@@ -1,17 +1,22 @@
 // src/services/returnsService.js
-// HU-5 · Devoluciones. Revisión de la devolución en curso: accesorios
-// faltantes y descripción del daño que el encargado ya anotó (mockup 5.1/5.2).
-// (Antes estaba escrito a mano en pages/returns/demoData.js.)
+// HU-5 · Devoluciones, renovación y pago de penalidades
+// (admin/services/prestamos_services.js y usuarios_services.js).
 
-import { getAll } from './db.js'
+import { apiGet, apiPost, seg } from './api.js'
 
-// Revisión anotada para un préstamo (o null si no hay)
-export function revisionDe(codigo) {
-  return getAll('devolucionesPendientes').find((d) => d.prestamo === codigo) || null
-}
+const prestamo = (codigo) => '/api/v1/prestamos/' + seg(codigo)
 
-// Primera devolución en curso: la que abre "Devoluciones" sin código en la URL
-export function devolucionEnCurso() {
-  const d = getAll('devolucionesPendientes')[0]
-  return d ? { codigo: d.prestamo, faltantes: d.faltantes, descripcion: d.descripcion } : null
-}
+// { prestamo, accesorios (entregados), penalidadDia, otrasLibres, reserva }
+export const datosDevolucion = (codigo) => apiGet(prestamo(codigo) + '/devolucion')
+
+// datos = { fecha, estado: sin_novedades | danos | faltantes, devueltos, descripcion, mantenimiento }
+// Devuelve { retrasoDias, penalidad, unidadEstado, deuda }
+export const registrarDevolucion = (codigo, datos) => apiPost(prestamo(codigo) + '/devolucion', datos)
+
+// { vence, admite, enEspera, vencido, duracionMaxima, sugerida, maxima }
+export const infoRenovacion = (codigo) => apiGet(prestamo(codigo) + '/renovacion')
+
+export const renovarPrestamo = (codigo, nuevaFecha) => apiPost(prestamo(codigo) + '/renovacion', { nuevaFecha })
+
+// Pago de penalidades en caja: deja la deuda en 0
+export const registrarPago = (usuarioId) => apiPost('/api/v1/estudiantes/' + seg(usuarioId) + '/pago')

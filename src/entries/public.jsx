@@ -55,7 +55,7 @@ if (container) {
       <BrowserRouter>
         <AuthProvider>
           <ToastProvider>
-            <InventoryProvider>
+            <InventoryProvider cargarListado={false}>
               <App />
             </InventoryProvider>
           </ToastProvider>

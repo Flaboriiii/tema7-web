@@ -13,7 +13,8 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => authService.getSessionUser())
 
   // El servidor crea la sesión; la página redirige al panel con la respuesta
-  const login = useCallback((correo, password, next) => authService.login(correo, password, next), [])
+  const login = useCallback(
+    (correo, password, next, recordar) => authService.login(correo, password, next, recordar), [])
 
   // La sesión vive en el servidor: /logout-project la destruye y vuelve a /public
   const logout = useCallback(async () => {

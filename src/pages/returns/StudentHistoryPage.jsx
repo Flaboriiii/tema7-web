@@ -2,16 +2,17 @@
 // HU-5 · 5.4 Historial del estudiante · 5.5 Aviso de deuda pendiente
 // (También es la ficha de detalle que abre «Ver historial» en Usuarios, HU-7.)
 // Los datos del estudiante, su historial de préstamos y el bloqueo /
-// desbloqueo vienen de HU-7 (MetricsContext). «Registrar pago» es de HU-5
-// y aún no cambia nada.
+// desbloqueo vienen de HU-7 (MetricsContext). «Registrar pago» es de HU-5:
+// registra el pago en caja de sus penalidades y deja la deuda en 0.
 
 import { useState, useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { StatusBadge, StatCard, EmptyState, Spinner } from '../../components/ui.jsx'
+import { StatusBadge, StatCard, EmptyState, Spinner, ConfirmDialog } from '../../components/ui.jsx'
 import { BlockModal } from '../metrics/BlockModal.jsx'
 import { useMetrics } from '../../context/MetricsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { money, dateOnly, dateTime, plural } from '../../shared/format.js'
+import { registrarPago } from '../../services/returnsService.js'
 
 function devolucionTexto(h) {
   if (h.estado === 'devuelta') return dateOnly(h.devolucion)
@@ -25,6 +26,8 @@ export default function StudentHistoryPage() {
   const [e, setE] = useState(null)
   const [noExiste, setNoExiste] = useState(false)
   const [modal, setModal] = useState(null)
+  // Sube después de registrar un pago para volver a leer la ficha
+  const [recargas, setRecargas] = useState(0)
 
   useEffect(() => {
     let vigente = true
@@ -33,7 +36,7 @@ export default function StudentHistoryPage() {
       .then((d) => { if (vigente) setE(d) })
       .catch(() => { if (vigente) setNoExiste(true) })
     return () => { vigente = false }
-  }, [id, version, getEstudiante])
+  }, [id, version, recargas, getEstudiante])
 
   if (noExiste) {
     return (
@@ -65,6 +68,17 @@ export default function StudentHistoryPage() {
     setModal(null)
   }
 
+  async function pagar() {
+    try {
+      await registrarPago(e.id)
+      toast.success('Pago registrado. ' + e.nombre + ' ya no tiene deuda pendiente.')
+      setRecargas((n) => n + 1)
+    } catch (err) {
+      toast.error(err.message)
+    }
+    setModal(null)
+  }
+
   return (
     <div className="page">
       <div className="breadcrumb">
@@ -79,15 +93,14 @@ export default function StudentHistoryPage() {
           </p>
         </div>
         <div className="page-header-actions">
-          {e.deuda > 0 && <button type="button" className="btn btn-secondary">Registrar pago</button>}
+          {e.deuda > 0 && <button type="button" className="btn btn-secondary" onClick={() => setModal('pago')}>Registrar pago</button>}
           {bloqueado
             ? <button type="button" className="btn btn-primary" onClick={() => setModal('desbloquear')}>Desbloquear cuenta</button>
             : <button type="button" className="btn btn-danger" onClick={() => setModal('bloquear')}>Bloquear cuenta</button>}
         </div>
       </div>
 
-      {/* Aviso de deuda (HU-5): días de retraso del préstamo que la generó y,
-          para Camila, el accesorio faltante del mockup 5.1 */}
+      {/* Aviso de deuda (HU-5): días de retraso del préstamo que la generó */}
       {e.deuda > 0 && (
         <div className="alert alert-warning">
           <strong>Aviso de deuda pendiente.</strong>{' '}
@@ -98,7 +111,6 @@ export default function StudentHistoryPage() {
               <span className="mono">{e.prestamoDeuda}</span>
             </>
           )}
-          {e.id === 'u2' && <>, más 1 accesorio faltante por valorizar</>}
           . No puede solicitar equipos.
         </div>
       )}
@@ -182,7 +194,17 @@ export default function StudentHistoryPage() {
         )}
       </section>
 
-      {modal && (
+      {modal === 'pago' && (
+        <ConfirmDialog
+          title="Registrar pago"
+          message={'¿Confirmas que ' + e.nombre + ' pagó en caja ' + money(e.deuda) + '? Su deuda quedará en S/ 0.00.'}
+          confirmLabel="Registrar pago"
+          onConfirm={pagar}
+          onCancel={() => setModal(null)}
+        />
+      )}
+
+      {(modal === 'bloquear' || modal === 'desbloquear') && (
         <BlockModal
           usuario={e.nombre}
           desbloquear={modal === 'desbloquear'}

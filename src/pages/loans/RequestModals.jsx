@@ -1,17 +1,45 @@
 // src/pages/loans/RequestModals.jsx
 // HU-4 · 4.2 Modal de aprobación (asignar unidad) · 4.3 Modal de rechazo
-// Solo diseño: los botones cierran el modal, aún no aprueban ni rechazan.
+// La disponibilidad de cada unidad en el rango la calcula el servidor
+// (GET /api/v1/solicitudes/:codigo/unidades) y la aprobación se vuelve a
+// validar allí antes de guardarse.
 
-import { useState } from 'react'
-import { Modal, Field, StatusBadge } from '../../components/ui.jsx'
-import { unidadesDe } from '../../services/loansService.js'
+import { useState, useEffect } from 'react'
+import { Modal, Field, StatusBadge, Spinner } from '../../components/ui.jsx'
+import { dateOnly } from '../../shared/format.js'
+import { opcionesDeAprobacion, aprobarSolicitud, rechazarSolicitud } from '../../services/loansService.js'
 
-export function ApproveModal({ solicitud, onClose }) {
-  const unidades = unidadesDe(solicitud.equipoId)
-  const libres = unidades.filter((u) => u.estado === 'disponible')
-  const [unidad, setUnidad] = useState(libres[0]?.codigo || '')
+export function ApproveModal({ solicitud, onClose, onDone }) {
+  const [opciones, setOpciones] = useState(null)
+  const [unidad, setUnidad] = useState('')
+  const [error, setError] = useState('')
+  const [enviando, setEnviando] = useState(false)
 
-  const sinUnidades = libres.length === 0 || solicitud.estudiante?.includes('Alejandra')
+  useEffect(() => {
+    opcionesDeAprobacion(solicitud.id)
+      .then((o) => {
+        setOpciones(o)
+        setUnidad(o.unidades.find((u) => u.libre)?.id || '')
+      })
+      .catch((err) => {
+        setOpciones({ unidades: [], capacidad: 0 })
+        setError(err.message)
+      })
+  }, [solicitud.id])
+
+  const libres = opciones ? opciones.unidades.filter((u) => u.libre) : []
+  const sinUnidades = opciones && (libres.length === 0 || opciones.capacidad === 0)
+
+  async function confirmar() {
+    setEnviando(true)
+    setError('')
+    try {
+      onDone(await aprobarSolicitud(solicitud.id, unidad))
+    } catch (err) {
+      setError(err.message)
+      setEnviando(false)
+    }
+  }
 
   return (
     <Modal
@@ -19,18 +47,13 @@ export function ApproveModal({ solicitud, onClose }) {
       onClose={onClose}
       footer={
         sinUnidades ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
-            <button type="button" className="btn btn-secondary" disabled style={{ width: '100%', opacity: 0.6 }}>
-              Aprobar y asignar
-            </button>
-            <button type="button" className="btn btn-outline" onClick={onClose} style={{ width: '100%', borderColor: '#17505c', color: '#17505c' }}>
-              Proponer del 19/09 al 24/09
-            </button>
-          </div>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cerrar</button>
         ) : (
           <>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
-            <button type="button" className="btn btn-primary" disabled={!libres.length} onClick={onClose}>Aprobar y asignar</button>
+            <button type="button" className="btn btn-primary" disabled={!unidad || enviando || !opciones} onClick={confirmar}>
+              {enviando ? 'Aprobando…' : 'Aprobar y asignar'}
+            </button>
           </>
         )
       }
@@ -46,39 +69,43 @@ export function ApproveModal({ solicitud, onClose }) {
         </div>
       )}
 
-      {/* Renderizado condicional según disponibilidad */}
-      {sinUnidades ? (
+      {error && <div className="alert alert-danger" role="alert">{error}</div>}
+
+      {!opciones ? (
+        <Spinner text="Revisando la disponibilidad…" />
+      ) : sinUnidades ? (
         <div className="alert alert-warning">
-          No hay unidades libres en todo el rango. La primera se libera el <strong>19/09/2026</strong>.
+          No hay unidades libres en todo el rango solicitado
+          {libres.length > 0 && ' (las libres ya están comprometidas por reservas confirmadas)'}.
+          {opciones.proximaLiberacion
+            ? <> La primera se libera el <strong>{dateOnly(opciones.proximaLiberacion)}</strong>.</>
+            : ' Sin fecha estimada de liberación.'}
         </div>
       ) : (
         <>
           <span className="section-label">UNIDAD A ASIGNAR</span>
           <div className="unit-options">
-            {unidades.map((u) => {
-              const libre = u.estado === 'disponible'
-              return (
-                <label key={u.codigo} className={'unit-option ' + (unidad === u.codigo ? 'selected' : '')}>
-                  <span>
-                    <input
-                      type="radio"
-                      name="unidad"
-                      disabled={!libre}
-                      checked={unidad === u.codigo}
-                      onChange={() => setUnidad(u.codigo)}
-                    />{' '}
-                    <span className="mono">{u.codigo}</span>
-                    <div className="cell-sub">{u.ubicacion}</div>
-                  </span>
-                  {libre
-                    ? <span className="badge badge-success">Libre en el rango</span>
-                    : <StatusBadge estado={u.estado} />}
-                </label>
-              )
-            })}
+            {opciones.unidades.map((u) => (
+              <label key={u.codigo} className={'unit-option ' + (unidad === u.id ? 'selected' : '')}>
+                <span>
+                  <input
+                    type="radio"
+                    name="unidad"
+                    disabled={!u.libre}
+                    checked={unidad === u.id}
+                    onChange={() => setUnidad(u.id)}
+                  />{' '}
+                  <span className="mono">{u.codigo}</span>
+                  <div className="cell-sub">{u.ubicacion}</div>
+                </span>
+                {u.libre
+                  ? <span className="badge badge-success">Libre en el rango</span>
+                  : <StatusBadge estado={u.estado} />}
+              </label>
+            ))}
           </div>
           <p className="inline-note">
-            {libres.length} unidades libres en todo el rango solicitado.
+            {libres.length} {libres.length === 1 ? 'unidad libre' : 'unidades libres'} en todo el rango solicitado.
           </p>
         </>
       )}
@@ -86,7 +113,39 @@ export function ApproveModal({ solicitud, onClose }) {
   )
 }
 
-export function RejectModal({ solicitud, onClose }) {
+const MOTIVOS_RECHAZO = [
+  'Penalidad pendiente',
+  'Sin unidades libres en el rango solicitado',
+  'Solicitante con deuda pendiente',
+  'Motivo insuficiente para el curso',
+  'Otro'
+]
+
+export function RejectModal({ solicitud, onClose, onDone }) {
+  const [motivo, setMotivo] = useState('')
+  const [detalle, setDetalle] = useState('')
+  const [errores, setErrores] = useState({})
+  const [error, setError] = useState('')
+  const [enviando, setEnviando] = useState(false)
+
+  async function confirmar() {
+    const e = {}
+    if (!motivo) e.motivo = 'Selecciona un motivo.'
+    if (motivo === 'Otro' && detalle.trim().length < 10) e.detalle = 'Explica el motivo (mínimo 10 caracteres).'
+    setErrores(e)
+    if (Object.keys(e).length) return
+
+    setEnviando(true)
+    setError('')
+    try {
+      onDone(await rechazarSolicitud(solicitud.id, motivo, detalle))
+    } catch (err) {
+      setErrores(err.fields || {})
+      setError(err.message)
+      setEnviando(false)
+    }
+  }
+
   return (
     <Modal
       title={'Rechazar solicitud · ' + solicitud.id}
@@ -94,26 +153,31 @@ export function RejectModal({ solicitud, onClose }) {
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
-          <button type="button" className="btn btn-danger" onClick={onClose}>Rechazar solicitud</button>
+          <button type="button" className="btn btn-danger" disabled={enviando} onClick={confirmar}>
+            {enviando ? 'Rechazando…' : 'Rechazar solicitud'}
+          </button>
         </>
       }
     >
       <p className="modal-text">{solicitud.estudiante} · {solicitud.equipo}</p>
-      <Field label="MOTIVO DEL RECHAZO" help="El estudiante verá este motivo en «Mis solicitudes».">
-        <select defaultValue="">
+      {error && <div className="alert alert-danger" role="alert">{error}</div>}
+      <Field label="MOTIVO DEL RECHAZO" error={errores.motivo} help="El estudiante verá este motivo en «Mis solicitudes».">
+        <select value={motivo} onChange={(e) => setMotivo(e.target.value)}>
           <option value="" disabled>Selecciona un motivo</option>
-          <option>Penalidad pendiente</option>
-          <option>Sin unidades libres en el rango solicitado</option>
-          <option>Solicitante con deuda pendiente</option>
-          <option>Motivo insuficiente para el curso</option>
-          <option>Otro</option>
+          {MOTIVOS_RECHAZO.map((m) => <option key={m}>{m}</option>)}
         </select>
       </Field>
-      <Field label="DETALLE">
-        <textarea rows="3" placeholder="Explica el motivo al estudiante" />
+      <Field label="DETALLE" error={errores.detalle}>
+        <textarea
+          rows="3"
+          maxLength={250}
+          value={detalle}
+          onChange={(e) => setDetalle(e.target.value)}
+          placeholder="Explica el motivo al estudiante"
+        />
       </Field>
       <div className="modal-info-box">
-        Este texto será visible para la estudiante en su detalle de solicitud.
+        Este texto será visible para el estudiante en su detalle de solicitud.
       </div>
     </Modal>
   )

@@ -1,26 +1,36 @@
 // src/pages/returns/ReturnPage.jsx
 // HU-5 · 5.1 Registro de devolución · 5.2 Daños o faltantes
-// Solo diseño y navegación: muestra el préstamo vigente del código de la URL
-// (por defecto PRE-2026-0291, el caso del mockup). El estado de retorno
-// muestra u oculta la sección de daños (5.2); todavía no se registra nada.
+// Sin código en la URL muestra los préstamos vigentes para elegir uno.
+// Al registrar, el servidor cierra el préstamo, calcula el retraso y la
+// penalidad (que se suma a la deuda del estudiante) y la unidad vuelve a
+// «Disponible» o pasa a «En mantenimiento» si hubo daños o faltantes.
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Field, EmptyState } from '../../components/ui.jsx'
-import { money, plural } from '../../shared/format.js'
-import { buscarPrestamo, equipoDe, unidadesDe } from '../../services/loansService.js'
-import { listarReservasAlmacen } from '../../services/reservationsService.js'
-import { devolucionEnCurso } from '../../services/returnsService.js'
-
-// Devolución en curso del mockup 5.1 / 5.2 y reservas del almacén (seed)
-const CASO_MOCKUP = devolucionEnCurso()
-const RESERVAS_ALMACEN = listarReservasAlmacen()
+import { Field, EmptyState, Spinner, DueIndicator } from '../../components/ui.jsx'
+import { useToast } from '../../context/ToastContext.jsx'
+import { money, plural, dateOnly } from '../../shared/format.js'
+import { FECHA_CORTE } from '../../shared/constants.js'
+import { listarPrestamosVigentes } from '../../services/loansService.js'
+import { datosDevolucion, registrarDevolucion } from '../../services/returnsService.js'
 
 export default function ReturnPage() {
-  const { codigo = CASO_MOCKUP.codigo } = useParams()
+  const { codigo = '' } = useParams()
   const navigate = useNavigate()
   const [busqueda, setBusqueda] = useState(codigo)
-  const prestamo = buscarPrestamo(codigo)
+  // undefined = cargando, null = no hay préstamo vigente con ese código
+  const [datos, setDatos] = useState(undefined)
+  const [vigentes, setVigentes] = useState(null)
+
+  useEffect(() => {
+    setBusqueda(codigo)
+    if (!codigo) {
+      listarPrestamosVigentes().then(setVigentes).catch(() => setVigentes([]))
+      return
+    }
+    setDatos(undefined)
+    datosDevolucion(codigo).then(setDatos).catch(() => setDatos(null))
+  }, [codigo])
 
   function buscar() {
     const valor = busqueda.trim().toUpperCase()
@@ -40,6 +50,7 @@ export default function ReturnPage() {
             <input
               className="mono"
               value={busqueda}
+              placeholder="PRE-2026-0291"
               onChange={(e) => setBusqueda(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') buscar() }}
             />
@@ -48,62 +59,113 @@ export default function ReturnPage() {
         </div>
       </div>
 
-      {prestamo
+      {!codigo ? (
+        <VigentesParaElegir vigentes={vigentes} />
+      ) : datos === undefined ? (
+        <Spinner />
+      ) : datos ? (
         // key: al buscar otro código el formulario empieza de nuevo
-        ? <ReturnForm key={prestamo.codigo} prestamo={prestamo} />
-        : (
-          <div className="card">
-            <EmptyState
-              title="No encontramos un préstamo vigente con ese código"
-              text={'Revisa el código ' + codigo + ' en la lista de préstamos vigentes.'}
-              action={<Link to="/manager/prestamos" className="btn btn-primary">Ver préstamos vigentes</Link>}
-            />
-          </div>
-        )}
+        <ReturnForm key={datos.prestamo.codigo} datos={datos} />
+      ) : (
+        <div className="card">
+          <EmptyState
+            title="No encontramos un préstamo vigente con ese código"
+            text={'Revisa el código ' + codigo + ' en la lista de préstamos vigentes.'}
+            action={<Link to="/manager/prestamos" className="btn btn-primary">Ver préstamos vigentes</Link>}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
-function ReturnForm({ prestamo }) {
+function VigentesParaElegir({ vigentes }) {
+  if (!vigentes) return <Spinner />
+  if (vigentes.length === 0) {
+    return (
+      <div className="card">
+        <EmptyState title="No hay préstamos vigentes" text="Cuando se registre una entrega, el préstamo aparecerá aquí." />
+      </div>
+    )
+  }
+  return (
+    <div className="card card-flush">
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th>PRÉSTAMO</th><th>ESTUDIANTE</th><th>EQUIPO Y UNIDAD</th><th>VENCIMIENTO</th><th></th></tr></thead>
+          <tbody>
+            {vigentes.map((p) => (
+              <tr key={p.codigo}>
+                <td className="mono">{p.codigo}</td>
+                <td>{p.estudiante}</td>
+                <td>{p.equipo} · <span className="mono">{p.unidad}</span></td>
+                <td className="mono">{p.vence} <DueIndicator dias={p.dias} /></td>
+                <td className="actions"><Link to={'/manager/devoluciones/' + p.codigo}>Registrar devolución</Link></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// Días entre dos fechas YYYY-MM-DD
+const diasEntre = (desde, hasta) =>
+  Math.round((Date.parse(hasta + 'T00:00:00Z') - Date.parse(desde + 'T00:00:00Z')) / 86400000)
+
+function ReturnForm({ datos }) {
   const navigate = useNavigate()
-  const equipo = equipoDe(prestamo.equipoId)
-  const esCasoMockup = prestamo.codigo === CASO_MOCKUP.codigo
-  const faltantes = esCasoMockup ? CASO_MOCKUP.faltantes : []
-  const [estado, setEstado] = useState(esCasoMockup ? 'faltantes' : 'sin_novedades')
+  const toast = useToast()
+  const { prestamo, accesorios, penalidadDia, otrasLibres, reserva } = datos
 
-  // NUEVO: guardamos en React qué accesorios fueron devueltos.
-  // En esta primera entrega NO se guarda en base de datos; solo sirve para que
-  // la interfaz cambie visualmente cuando el encargado marca o desmarca un accesorio.
-  const [accesoriosDevueltos, setAccesoriosDevueltos] = useState(() => {
-    const inicial = {}
+  // Fecha de retorno: hoy (fecha de corte), o la entrega si es posterior
+  const entrega = prestamo.entrega.split(' ')[0].split('/').reverse().join('-')
+  const [fecha, setFecha] = useState(FECHA_CORTE >= entrega ? FECHA_CORTE : prestamo.venceIso)
+  const [estado, setEstado] = useState('sin_novedades')
+  const [devueltos, setDevueltos] = useState(accesorios)
+  const [descripcion, setDescripcion] = useState('')
+  const [mantenimiento, setMantenimiento] = useState(true)
+  const [errores, setErrores] = useState({})
+  const [error, setError] = useState('')
+  const [enviando, setEnviando] = useState(false)
 
-    equipo.accesorios.forEach((nombre) => {
-      // El caso del mockup inicia con Cable USB como faltante.
-      inicial[nombre] = !faltantes.includes(nombre)
-    })
-
-    return inicial
-  })
-
-  // NUEVO: cambia únicamente el estado visual del accesorio seleccionado.
-  // Si queda desmarcado se mostrará "faltante" y la fila se resaltará en rojo.
+  // Al desmarcar un accesorio, el retorno deja de ser «sin novedades»
   function cambiarAccesorio(nombre) {
-    setAccesoriosDevueltos((actuales) => ({
-      ...actuales,
-      [nombre]: !actuales[nombre],
-    }))
+    const quedan = devueltos.includes(nombre) ? devueltos.filter((a) => a !== nombre) : [...devueltos, nombre]
+    setDevueltos(quedan)
+    if (quedan.length < accesorios.length && estado === 'sin_novedades') setEstado('faltantes')
   }
 
-  const retraso = Math.max(0, -prestamo.dias)
-  const penalidadDia = equipo.condiciones.penalidadDia
-  const libres = unidadesDe(prestamo.equipoId).filter((u) => u.estado === 'disponible').length
-  const reserva = RESERVAS_ALMACEN.find((r) => r.equipo === equipo.nombre && r.estado === 'confirmada')
+  const retraso = fecha ? Math.max(0, diasEntre(prestamo.venceIso, fecha)) : 0
+  const penalidad = retraso * penalidadDia
+  const aMantenimiento = estado !== 'sin_novedades' && mantenimiento
 
-  function guardar(e) {
+  async function guardar(e) {
     e.preventDefault()
-    // Pendiente (funcionamiento): registrar devolución, penalidad y estado de la unidad
-    navigate('/manager/prestamos')
+    setEnviando(true)
+    setError('')
+    setErrores({})
+    try {
+      const r = await registrarDevolucion(prestamo.codigo, { fecha, estado, devueltos, descripcion, mantenimiento })
+      toast.success(
+        'Devolución de ' + r.codigo + ' registrada' +
+        (r.penalidad ? ' · penalidad ' + money(r.penalidad) : ' sin penalidad') +
+        ' · la unidad quedó ' + (r.unidadEstado === 'mantenimiento' ? 'en mantenimiento.' : 'disponible.'))
+      navigate('/manager/prestamos')
+    } catch (err) {
+      setErrores(err.fields || {})
+      setError(err.message)
+      setEnviando(false)
+    }
   }
+
+  const acciones = (texto) => (
+    <div className="form-actions">
+      <Link to="/manager/prestamos" className="btn btn-secondary">Cancelar</Link>
+      <button type="submit" className="btn btn-primary" disabled={enviando}>{enviando ? 'Guardando…' : texto}</button>
+    </div>
+  )
 
   return (
     <form onSubmit={guardar}>
@@ -113,45 +175,26 @@ function ReturnForm({ prestamo }) {
           <div><dt className="section-label">ESTUDIANTE</dt><dd style={{ margin: 0 }}>{prestamo.estudiante}</dd></div>
           <div><dt className="section-label">EQUIPO Y UNIDAD</dt><dd style={{ margin: 0 }}>{prestamo.equipo} · <span className="mono">{prestamo.unidad}</span></dd></div>
           <div><dt className="section-label">DEVOLUCIÓN PACTADA</dt><dd className="mono" style={{ margin: 0 }}>{prestamo.vence}</dd></div>
-          <div><dt className="section-label">RETORNO REAL</dt><dd className="mono" style={{ margin: 0 }}>14/09/2026</dd></div>
+          <div><dt className="section-label">RETORNO REAL</dt><dd className="mono" style={{ margin: 0 }}>{fecha ? dateOnly(fecha) : '—'}</dd></div>
         </dl>
 
         <span className="section-label">VERIFICACIÓN DE ACCESORIOS</span>
-        {equipo.accesorios.map((nombre) => {
-          // NUEVO: "falta" ya no depende solo del dato fijo del mockup.
-          // Ahora depende del checkbox actual que el encargado marque o desmarque.
-          const devuelto = accesoriosDevueltos[nombre]
-          const falta = !devuelto
-
+        {accesorios.length === 0 && <p className="text-muted">No se entregaron accesorios con este préstamo.</p>}
+        {accesorios.map((nombre) => {
+          const falta = !devueltos.includes(nombre)
           return (
             <label
               key={nombre}
               className="check-row"
-              // NUEVO: si el accesorio está faltante resaltamos la fila en rojo.
-              style={falta
-                ? {
-                    border: '1px solid #B4322B',
-                    background: '#FCEDEC',
-                    color: '#B4322B',
-                  }
-                : undefined}
+              style={falta ? { border: '1px solid #B4322B', background: '#FCEDEC', color: '#B4322B' } : undefined}
             >
-              <input
-                type="checkbox"
-                checked={devuelto}
-                onChange={() => cambiarAccesorio(nombre)}
-              />
+              <input type="checkbox" checked={!falta} onChange={() => cambiarAccesorio(nombre)} />
               <span>{nombre}</span>
-
-              {/* NUEVO: aparece automáticamente cuando el accesorio queda desmarcado. */}
-              {falta && (
-                <small className="text-danger" style={{ marginLeft: 'auto' }}>
-                  faltante
-                </small>
-              )}
+              {falta && <small className="text-danger" style={{ marginLeft: 'auto' }}>faltante</small>}
             </label>
           )
         })}
+        {errores.devueltos && <p className="text-danger">{errores.devueltos}</p>}
 
         <span className="section-label">ESTADO DE RETORNO</span>
         <div className="radio-group">
@@ -161,72 +204,67 @@ function ReturnForm({ prestamo }) {
             </label>
           ))}
         </div>
+        {errores.estado && <p className="text-danger">{errores.estado}</p>}
 
         <div className="form-grid" style={{ marginTop: 16 }}>
-          <Field label="FECHA DE RETORNO"><input type="date" defaultValue="2026-09-14" /></Field>
+          <Field label="FECHA DE RETORNO" error={errores.fecha}>
+            <input type="date" value={fecha} min={entrega} required onChange={(e) => setFecha(e.target.value)} />
+          </Field>
         </div>
 
         {retraso > 0 ? (
           <div className="penalty-box">
             <strong>{plural(retraso, 'día', 'días')} de retraso.</strong> Penalidad calculada:{' '}
-            {money(retraso * penalidadDia)} ({money(penalidadDia)} por día). La cuenta quedará bloqueada hasta regularizar.
+            {money(penalidad)} ({money(penalidadDia)} por día). Se suma a la deuda del estudiante, que no podrá
+            solicitar equipos hasta regularizar.
           </div>
         ) : (
           <div className="alert alert-success" style={{ marginTop: 8 }}>
-            Devolución a tiempo · 0 días de retraso. Sin penalidad. La unidad{' '}
-            <span className="mono">{prestamo.unidad}</span> vuelve al estado «Disponible».
+            Devolución a tiempo · 0 días de retraso. Sin penalidad.
+            {estado === 'sin_novedades' && <> La unidad <span className="mono">{prestamo.unidad}</span> vuelve al estado «Disponible».</>}
           </div>
         )}
 
-        {estado === 'sin_novedades' && (
-          <div className="form-actions">
-            <Link to="/manager/prestamos" className="btn btn-secondary">Cancelar</Link>
-            <button type="submit" className="btn btn-primary">Registrar devolución</button>
-          </div>
-        )}
+        {error && <div className="alert alert-danger" role="alert">{error}</div>}
+
+        {estado === 'sin_novedades' && acciones('Registrar devolución')}
       </div>
 
       {/* 5.2 · Paso siguiente cuando el retorno no es «sin novedades» */}
       {estado !== 'sin_novedades' && (
         <div className="card">
           <h2 className="card-title">Registrar daños o faltantes</h2>
-          <Field label="DESCRIPCIÓN DEL DAÑO">
+          <Field label={estado === 'danos' ? 'DESCRIPCIÓN DEL DAÑO' : 'DESCRIPCIÓN DE LO QUE FALTA'} error={errores.descripcion}>
             <textarea
               rows="3"
-              defaultValue={esCasoMockup ? CASO_MOCKUP.descripcion : ''}
-              placeholder="Describe el daño o lo que falta"
+              maxLength={300}
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              placeholder="Describe el daño o lo que falta (mínimo 10 caracteres)"
             />
           </Field>
 
           <span className="section-label">ACCESORIOS FALTANTES</span>
-          {equipo.accesorios.map((nombre) => {
-            // NUEVO: esta sección usa el mismo estado visual de 5.1.
-            // Así, lo que se desmarcó arriba aparece marcado aquí como faltante.
-            const falta = !accesoriosDevueltos[nombre]
+          {accesorios.filter((a) => !devueltos.includes(a)).length === 0
+            ? <p className="text-muted">Todos los accesorios entregados volvieron.</p>
+            : accesorios.filter((a) => !devueltos.includes(a)).map((nombre) => (
+              <label key={nombre} className="check-row"><input type="checkbox" checked readOnly /> {nombre}</label>
+            ))}
 
-            return (
-              <label key={nombre} className="check-row">
-                <input type="checkbox" checked={falta} readOnly /> {nombre}
-              </label>
-            )
-          })}
-
-          <span className="section-label">FOTOGRAFÍA DEL DAÑO</span>
-          <div className="photo photo-md" style={{ marginBottom: 16 }}><span>fotografía del daño</span></div>
-
-          <label className="switch-row"><input type="checkbox" defaultChecked /> Derivar la unidad a mantenimiento</label>
+          <label className="switch-row" style={{ marginTop: 12 }}>
+            <input type="checkbox" checked={mantenimiento} onChange={(e) => setMantenimiento(e.target.checked)} />
+            {' '}Derivar la unidad a mantenimiento
+          </label>
 
           <div className="alert alert-warning">
-            <strong>Efecto sobre el inventario.</strong> La unidad <span className="mono">{prestamo.unidad}</span> pasará
-            a «En mantenimiento» en lugar de volver a «Disponible»; el equipo seguirá con{' '}
-            {plural(libres, 'unidad libre', 'unidades libres')}.
-            {reserva && <> Hay 1 reserva del {reserva.rango} ({reserva.estudiante}) que deberá reasignarse.</>}
+            <strong>Efecto sobre el inventario.</strong> La unidad <span className="mono">{prestamo.unidad}</span>{' '}
+            {aMantenimiento
+              ? <>pasará a «En mantenimiento» en lugar de volver a «Disponible»; el equipo seguirá con {plural(otrasLibres, 'unidad libre', 'unidades libres')}.</>
+              : <>volverá a «Disponible».</>}
+            {aMantenimiento && reserva && <> Hay una reserva del {reserva.rango} ({reserva.estudiante}) que podría necesitar reasignarse.</>}
           </div>
 
-          <div className="form-actions">
-            <Link to="/manager/prestamos" className="btn btn-secondary">Cancelar</Link>
-            <button type="submit" className="btn btn-primary">Guardar y cerrar devolución</button>
-          </div>
+          {acciones('Guardar y cerrar devolución')}
         </div>
       )}
     </form>

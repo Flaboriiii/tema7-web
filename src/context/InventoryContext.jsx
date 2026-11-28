@@ -4,30 +4,37 @@
 
 import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react'
 import * as inventoryService from '../services/inventoryService.js'
-import { useAuth } from './AuthContext.jsx'
-import { shortName } from '../shared/format.js'
 
 const InventoryContext = createContext(null)
 
-export function InventoryProvider({ children }) {
-  const { user } = useAuth()
+// cargarListado = false en la app pública: el visitante solo ve fichas
+// públicas y no puede leer el inventario completo (API del encargado)
+export function InventoryProvider({ children, cargarListado = true }) {
   const [equipos, setEquipos] = useState([])
   const [unidades, setUnidades] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
   const refresh = useCallback(async () => {
-    const [listaEquipos, listaUnidades] = await Promise.all([
-      inventoryService.listEquipos(),
-      inventoryService.listUnidades()
-    ])
-    setEquipos(listaEquipos)
-    setUnidades(listaUnidades)
-    setLoading(false)
+    try {
+      const [listaEquipos, listaUnidades] = await Promise.all([
+        inventoryService.listEquipos(),
+        inventoryService.listUnidades()
+      ])
+      setEquipos(listaEquipos)
+      setUnidades(listaUnidades)
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
-    refresh()
-  }, [refresh])
+    if (cargarListado) refresh()
+    else setLoading(false)
+  }, [refresh, cargarListado])
 
   // Ejecuta una escritura y vuelve a leer el listado
   const withRefresh = useCallback((fn) => async (...args) => {
@@ -46,23 +53,23 @@ export function InventoryProvider({ children }) {
       equipos,
       unidades,
       loading,
+      error,
       totales,
       refresh,
       getEquipo: inventoryService.getEquipo,
       getFichaPublica: inventoryService.getFichaPublica,
       findUnidadByCodigo: inventoryService.findUnidadByCodigo,
-      suggestCodigo: inventoryService.suggestCodigo,
-      createEquipo: withRefresh((data, opts) =>
-        inventoryService.createEquipo(data, { ...opts, almacen: user?.almacen })),
+      suggestCodigo: (equipoId, nombre) => inventoryService.suggestCodigo(unidades, equipoId, nombre),
+      // El almacén y el encargado de cada cambio los toma el servidor de la sesión
+      createEquipo: withRefresh(inventoryService.createEquipo),
       updateEquipo: withRefresh(inventoryService.updateEquipo),
       deleteEquipo: withRefresh(inventoryService.deleteEquipo),
       updateCondiciones: withRefresh(inventoryService.updateCondiciones),
       createUnidad: withRefresh(inventoryService.createUnidad),
       updateUnidad: withRefresh(inventoryService.updateUnidad),
-      changeEstadoUnidad: withRefresh((id, hacia, motivo) =>
-        inventoryService.changeEstadoUnidad(id, hacia, motivo, shortName(user)))
+      changeEstadoUnidad: withRefresh(inventoryService.changeEstadoUnidad)
     }
-  }, [equipos, unidades, loading, refresh, withRefresh, user])
+  }, [equipos, unidades, loading, error, refresh, withRefresh])
 
   return <InventoryContext.Provider value={value}>{children}</InventoryContext.Provider>
 }

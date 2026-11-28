@@ -14,8 +14,10 @@
     "watch": "chokidar \"src/**/*\" \"views/**/*\" --debounce 500 -c \"vite build\"",
     "dev-server": "nodemon server.js",
     "db:new": "npx dbmate -d \"db/migrations\" -e \"DB\" new ",
-    "db:up": "npx dbmate -d \"db/migrations\" -e \"DB\" up",
-    "db:rollback": "npx dbmate -d \"db/migrations\" -e \"DB\" rollback",
+    "db:up": "npx dbmate -d \"db/migrations\" -e \"DB\" --no-dump-schema up",
+    "db:rollback": "npx dbmate -d \"db/migrations\" -e \"DB\" --no-dump-schema rollback",
+    "db:status": "npx dbmate -d \"db/migrations\" -e \"DB\" status",
+    "db:seed-sql": "node scripts/generar_seed_sql.js",
     "db:dump": "npx dbmate -d \"db/migrations\" -s \"db/schema.sql\" -e \"DB\" dump",
     "db:dumpdata": "node -e \"const { execSync } = require('child_process'); require('dotenv').config(); execSync('pg_dump --dbname=' + process.env.DB + ' --file=db/dump_complete.sql --clean --if-exists --inserts', { stdio: 'inherit' });\""
   },

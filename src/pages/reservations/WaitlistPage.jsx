@@ -3,7 +3,8 @@
 // «Asignar» convierte el puesto en reserva confirmada si ya hay unidades libres,
 // respetando el orden de la cola.
 
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
+import { Spinner } from '../../components/ui.jsx'
 import { listarListaEspera, asignarDeLista } from '../../services/reservationsService.js'
 import { useToast } from '../../context/ToastContext.jsx'
 
@@ -15,17 +16,25 @@ function EstadoCola({ estado, onAsignar }) {
 
 export default function WaitlistPage() {
   const toast = useToast()
-  const [, setTick] = useState(0)
-  const listaEspera = listarListaEspera()
+  const [listaEspera, setListaEspera] = useState(null)
 
-  function asignar(p, equipo) {
+  const cargar = useCallback(() =>
+    listarListaEspera()
+      .then(setListaEspera)
+      .catch((e) => { setListaEspera([]); toast.error(e.message) }), [toast])
+
+  useEffect(() => { cargar() }, [cargar])
+
+  if (listaEspera === null) return <div className="page"><Spinner /></div>
+
+  async function asignar(p, equipo) {
     try {
-      asignarDeLista(p.id)
+      await asignarDeLista(p.id)
       toast.success(p.nombre + ' ya tiene reserva confirmada de ' + equipo + ' (' + p.rango + ').')
     } catch (e) {
       toast.error(e.message || 'No se pudo asignar.')
     }
-    setTick((t) => t + 1)
+    cargar()
   }
 
   return (

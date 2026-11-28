@@ -1,36 +1,53 @@
 // src/pages/reservations/ReservationModal.jsx
-// HU-6 · 6.2 Modal de reserva con validación en vivo del solapamiento.
+// HU-6 · 6.2 Modal de reserva con validación en vivo del solapamiento
+// (POST /api/v1/reservas/validacion, sin guardar nada).
 
-import { useMemo, useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Modal, Field } from '../../components/ui.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { getAll } from '../../services/db.js'
+import { getCursos } from '../../services/catalogService.js'
 import { validarReserva, crearReserva } from '../../services/reservationsService.js'
 import { dateOnly } from '../../shared/format.js'
 
-export default function ReservationModal({ equipo, usuarioId, desde: desdeInicial, hasta: hastaInicial, onClose, onDone }) {
+const SIN_VALIDAR = { errores: {}, solape: null, dias: 0, libres: 0, ok: false }
+
+export default function ReservationModal({ equipo, desde: desdeInicial, hasta: hastaInicial, onClose, onDone }) {
   const toast = useToast()
-  const cursos = useMemo(() => getAll('cursos'), [])
+  const [cursos, setCursos] = useState([])
   const [desde, setDesde] = useState(desdeInicial)
   const [hasta, setHasta] = useState(hastaInicial)
-  const [curso, setCurso] = useState(cursos[0]?.nombre || '')
+  const [curso, setCurso] = useState('')
   const [motivo, setMotivo] = useState('')
   const [errorMotivo, setErrorMotivo] = useState('')
   const [errorServicio, setErrorServicio] = useState('')
+  const [v, setV] = useState(SIN_VALIDAR)
+  const [enviando, setEnviando] = useState(false)
 
-  // Se recalcula en cada cambio de fechas
-  const v = validarReserva({ equipoId: equipo.id, usuarioId, desde, hasta })
+  useEffect(() => {
+    getCursos().then((lista) => { setCursos(lista); setCurso(lista[0] || '') }).catch(() => {})
+  }, [])
+
+  // Se vuelve a validar en cada cambio de fechas
+  useEffect(() => {
+    let vigente = true
+    validarReserva({ equipoId: equipo.id, desde, hasta })
+      .then((r) => { if (vigente) setV(r) })
+      .catch((e) => { if (vigente) setV({ ...SIN_VALIDAR, errores: { general: e.message } }) })
+    return () => { vigente = false }
+  }, [equipo.id, desde, hasta])
+
   const sinLibres = v.ok && v.libres === 0
 
-  function confirmar() {
+  async function confirmar() {
     setErrorServicio('')
     if (motivo.trim().length < 10) {
       setErrorMotivo('Escribe al menos 10 caracteres.')
       return
     }
     setErrorMotivo('')
+    setEnviando(true)
     try {
-      const res = crearReserva({ equipoId: equipo.id, usuarioId, desde, hasta, motivo, curso })
+      const res = await crearReserva({ equipoId: equipo.id, desde, hasta, motivo, curso })
       const rango = dateOnly(desde).slice(0, 5) + ' al ' + dateOnly(hasta)
       toast.success(res.enEspera
         ? 'Sin unidades libres del ' + rango + ': quedaste en lista de espera (' + res.puesto + '). La verás en «Mis reservas».'
@@ -38,6 +55,7 @@ export default function ReservationModal({ equipo, usuarioId, desde: desdeInicia
       onDone(res)
     } catch (e) {
       setErrorServicio(e.message || 'No se pudo registrar la reserva.')
+      setEnviando(false)
     }
   }
 
@@ -48,7 +66,9 @@ export default function ReservationModal({ equipo, usuarioId, desde: desdeInicia
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
-          <button type="button" className="btn btn-primary" onClick={confirmar} disabled={!v.ok}>Reservar</button>
+          <button type="button" className="btn btn-primary" onClick={confirmar} disabled={!v.ok || enviando}>
+            {enviando ? 'Reservando…' : 'Reservar'}
+          </button>
         </>
       }
     >
@@ -65,14 +85,15 @@ export default function ReservationModal({ equipo, usuarioId, desde: desdeInicia
 
       {v.ok && <p className="inline-note" style={{ color: 'var(--success)' }}>{v.dias} {v.dias === 1 ? 'día' : 'días'} · sin solapamiento con tus otras reservas.</p>}
       {v.solape && <div className="alert alert-danger">{v.solape}</div>}
+      {v.errores.general && <div className="alert alert-danger">{v.errores.general}</div>}
 
       <Field label="CURSO ASOCIADO">
         <select value={curso} onChange={(e) => setCurso(e.target.value)}>
-          {cursos.map((c) => <option key={c.id} value={c.nombre}>{c.nombre}</option>)}
+          {cursos.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
       </Field>
       <Field label="MOTIVO" error={errorMotivo}>
-        <textarea rows={3} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej.: Mediciones del proyecto final del laboratorio de señales." />
+        <textarea rows={3} maxLength={300} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej.: Mediciones del proyecto final del laboratorio de señales." />
       </Field>
 
       {sinLibres

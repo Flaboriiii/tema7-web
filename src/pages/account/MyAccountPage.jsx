@@ -1,7 +1,8 @@
 // src/pages/account/MyAccountPage.jsx
 // HU-1 · 1.6 Mi cuenta. La usan el estudiante (/student/cuenta) y el
 // encargado (/manager/cuenta): los datos vienen de la sesión (window.USER)
-// y los campos cambian según el rol.
+// y los campos cambian según el rol. Los cambios se guardan en el servidor
+// (PUT /api/v1/cuenta y /api/v1/cuenta/password), que vuelve a validarlos.
 import { useState } from 'react'
 import { useToast } from '../../context/ToastContext.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
@@ -66,9 +67,16 @@ function AccountForm({ user, homePath }) {
 
   const toast = useToast()
 
+  const { updateProfile, changePassword } = useAuth()
+
   const [profile, setProfile] = useState(() => perfilInicial(user))
 
   const [pwd, setPwd] = useState(EMPTY_PASSWORD)
+
+  // Errores por campo que devuelve el servidor
+  const [errores, setErrores] = useState({})
+
+  const [guardando, setGuardando] = useState('')
 
 
   function onProfileChange(e) {
@@ -88,13 +96,23 @@ function AccountForm({ user, homePath }) {
   }
 
 
-  function guardarPerfil(e) {
+  async function guardarPerfil(e) {
 
     e.preventDefault()
 
-    toast.success(
-      'Datos actualizados correctamente.'
-    )
+    setGuardando('perfil')
+    setErrores({})
+
+    try {
+      const actualizado = await updateProfile(profile)
+      setProfile(perfilInicial(actualizado))
+      toast.success('Datos actualizados correctamente.')
+    } catch (err) {
+      setErrores(err.fields || {})
+      toast.error(err.message)
+    } finally {
+      setGuardando('')
+    }
 
   }
 
@@ -109,7 +127,7 @@ function AccountForm({ user, homePath }) {
   }
 
 
-  function actualizarContrasena(e) {
+  async function actualizarContrasena(e) {
 
     e.preventDefault()
 
@@ -139,12 +157,19 @@ function AccountForm({ user, homePath }) {
 
     }
 
+    setGuardando('password')
+    setErrores({})
 
-    setPwd(EMPTY_PASSWORD)
-
-    toast.success(
-      'Contraseña actualizada correctamente.'
-    )
+    try {
+      await changePassword(pwd.actual, pwd.nueva, pwd.confirmar)
+      setPwd(EMPTY_PASSWORD)
+      toast.success('Contraseña actualizada correctamente.')
+    } catch (err) {
+      setErrores(err.fields || {})
+      toast.error(err.message)
+    } finally {
+      setGuardando('')
+    }
 
   }
 
@@ -246,7 +271,7 @@ function AccountForm({ user, homePath }) {
           <div className="form-grid">
 
 
-            <Field label="NOMBRES">
+            <Field label="NOMBRES" error={errores.nombres}>
 
               <input
                 name="nombres"
@@ -257,7 +282,7 @@ function AccountForm({ user, homePath }) {
             </Field>
 
 
-            <Field label="APELLIDOS">
+            <Field label="APELLIDOS" error={errores.apellidos}>
 
               <input
                 name="apellidos"
@@ -285,7 +310,7 @@ function AccountForm({ user, homePath }) {
                 </Field>
 
 
-                <Field label="ANEXO TELEFÓNICO">
+                <Field label="ANEXO TELEFÓNICO" error={errores.anexo}>
 
                   <input
                     name="anexo"
@@ -304,7 +329,7 @@ function AccountForm({ user, homePath }) {
 
               <>
 
-                <Field label="CARRERA">
+                <Field label="CARRERA" error={errores.carrera}>
 
                   <select
                     name="carrera"
@@ -330,7 +355,7 @@ function AccountForm({ user, homePath }) {
                 </Field>
 
 
-                <Field label="CICLO">
+                <Field label="CICLO" error={errores.ciclo}>
 
                   <select
                     name="ciclo"
@@ -378,6 +403,7 @@ function AccountForm({ user, homePath }) {
 
               <Field
                 label="CELULAR"
+                error={errores.celular}
               >
 
                 <input
@@ -414,9 +440,10 @@ function AccountForm({ user, homePath }) {
             <button
               type="submit"
               className="btn btn-primary"
+              disabled={guardando !== ''}
             >
 
-              Guardar cambios
+              {guardando === 'perfil' ? 'Guardando…' : 'Guardar cambios'}
 
             </button>
 
@@ -447,7 +474,7 @@ function AccountForm({ user, homePath }) {
             </h2>
 
 
-            <Field label="CONTRASEÑA ACTUAL">
+            <Field label="CONTRASEÑA ACTUAL" error={errores.actual}>
 
               <input
                 name="actual"
@@ -463,7 +490,7 @@ function AccountForm({ user, homePath }) {
             <div className="form-grid">
 
 
-              <Field label="NUEVA">
+              <Field label="NUEVA" error={errores.nueva}>
 
                 <input
                   name="nueva"
@@ -476,7 +503,7 @@ function AccountForm({ user, homePath }) {
               </Field>
 
 
-              <Field label="CONFIRMAR">
+              <Field label="CONFIRMAR" error={errores.confirmar}>
 
                 <input
                   name="confirmar"
@@ -502,9 +529,10 @@ function AccountForm({ user, homePath }) {
             <button
               type="submit"
               className="btn btn-outline btn-block"
+              disabled={guardando !== ''}
             >
 
-              Actualizar contraseña
+              {guardando === 'password' ? 'Actualizando…' : 'Actualizar contraseña'}
 
             </button>
 
