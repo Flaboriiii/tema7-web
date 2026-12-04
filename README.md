@@ -1,5 +1,20 @@
 # Tema 7 — Préstamo de equipos de laboratorio
 
+## Integrantes — Grupo 7
+
+| Historia | Responsable | Código | Correo |
+|---|---|---|---|
+| HU-1. Cuenta y acceso | Alemán Walde, Alyson Grace | 20240090 | 20240090@aloe.ulima.edu.pe |
+| HU-2. Inventario y unidades | Bocanegra Rivera, Flavia | 20244064 | 20244064@aloe.ulima.edu.pe |
+| HU-3. Catálogo y solicitudes | Camino Flores, Fabiola Gianella | 20244868 | 20244868@aloe.ulima.edu.pe |
+| HU-4. Aprobación y entrega | Durand Saldaña, Diego Fabrizio | 20241193 | 20241193@aloe.ulima.edu.pe |
+| HU-5. Devoluciones y renovación | Muñoz Guevara, Renzo | 20242380 | 20242380@aloe.ulima.edu.pe |
+| HU-6. Reservas y lista de espera | Acosta Casanova, Geraldine Karina | 20243960 | 20243960@aloe.ulima.edu.pe |
+| HU-7. Métricas y usuarios | Jáuregui Florez, Pedro Antonio | 20241816 | 20241816@aloe.ulima.edu.pe |
+
+La integración entre historias y las pruebas del sistema corresponden al conjunto del equipo.
+
+
 ## Entrega 2: HU-1 a HU-7 con servicios web y base de datos
 
 Los datos viven en PostgreSQL (Supabase). Los datos de prueba están en
